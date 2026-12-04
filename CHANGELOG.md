@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- Refresh Node.js 24 types, Vitest and V8 coverage, Oxfmt, Oxlint, PostCSS, Vite, and compatible transitive tooling while preserving Node.js 24+, the two-day cooldown, and the esbuild security override. (#65, thanks @dependabot)
+
 - Refresh Vitest and V8 coverage, Oxfmt, Oxlint, and PostCSS while preserving Node.js 24+, the two-day cooldown, and the esbuild security override. (#63, thanks @dependabot)
 
 - Refresh Oxfmt, Oxlint, Vite, compatible transitive tooling, and the pinned pnpm setup action while preserving Node.js 24+, the two-day cooldown, and the esbuild security override. (#60, #62, thanks @dependabot)
