@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## 0.3.5 - 2026-12-05
+
+**Highlights:** Reliably emit the final throttled progress update and refresh development tooling while retaining the esbuild security override.
+
 ### Fixed
 
 - Emit the latest throttled percentage even when no further updates arrive, and cancel queued percentages when progress changes state, clears, or is disposed.
