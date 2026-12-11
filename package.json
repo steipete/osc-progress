@@ -56,7 +56,7 @@
   "devDependencies": {
     "@types/node": "^24.19.4",
     "@vitest/coverage-v8": "^5.1.2",
-    "oxfmt": "^0.81.0",
+    "oxfmt": "^0.82.0",
     "oxlint": "^1.96.0",
     "postcss": "^8.5.34",
     "typescript": "^7.0.2",
