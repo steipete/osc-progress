@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- Refresh Oxfmt, Oxlint, Vite, and the pinned setup-node action while preserving Node.js 24+, the two-day cooldown, and the esbuild security override. (#67, #68, thanks @dependabot)
+
 ## 0.3.5 - 2026-12-05
 
 **Highlights:** Reliably emit the final throttled progress update and refresh development tooling while retaining the esbuild security override.
