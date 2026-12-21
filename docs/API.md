@@ -19,8 +19,7 @@ Returns whether emitting OSC 9;4 progress is appropriate. Detection requires a T
 | `disableEnvVar` | Names an environment variable that disables progress when set to `"1"`.                     |
 | `forceEnvVar`   | Names an environment variable that enables progress when set to `"1"`.                      |
 
-`disabled` takes precedence over `force`. The disable environment variable takes precedence over
-the force environment variable.
+For a TTY, the first active override wins in this order — `disabled`, `force`, `disableEnvVar`, then `forceEnvVar`.
 
 ## `startOscProgress(options?)`
 
@@ -59,7 +58,9 @@ support detection fails.
 | `clear()`                    | Emits state `0` with the most recently supplied label.              |
 | `dispose()`                  | Cancels timers and removes the optional process-exit listener.      |
 
-The controller accepts all `startOscProgress()` options plus:
+The controller uses the same output, label, and detection options as `startOscProgress()`.
+The controller methods determine the state and percentage, so `targetMs`, `indeterminate`, and
+`state` have no effect. Additional controller options follow.
 
 | Option            | Default                | Behavior                                                                         |
 | ----------------- | ---------------------- | -------------------------------------------------------------------------------- |

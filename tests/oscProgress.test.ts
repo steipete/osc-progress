@@ -52,6 +52,15 @@ describe("supportsOscProgress", () => {
     expect(supportsOscProgress({}, true, { force: true })).toBe(true);
   });
 
+  test("applies override precedence only on a TTY", () => {
+    const env = { YES: "1", NO: "1" };
+    const options = { disableEnvVar: "NO", forceEnvVar: "YES" };
+    expect(supportsOscProgress(env, true, options)).toBe(false);
+    expect(supportsOscProgress(env, true, { ...options, force: true })).toBe(true);
+    expect(supportsOscProgress(env, true, { disabled: true, force: true })).toBe(false);
+    expect(supportsOscProgress(env, false, { force: true })).toBe(false);
+  });
+
   test("honors env var overrides", () => {
     expect(
       supportsOscProgress({ NO: "1", TERM_PROGRAM: "ghostty" }, true, { disableEnvVar: "NO" }),
@@ -72,20 +81,6 @@ describe("startOscProgress", () => {
     });
     stop();
     expect(writes).toEqual([]);
-  });
-
-  test("indeterminate emits start and clear", () => {
-    const writes: string[] = [];
-    const stop = startOscProgress({
-      label: "Waiting",
-      indeterminate: true,
-      write: (chunk) => writes.push(chunk),
-      env: { TERM_PROGRAM: "ghostty" },
-      isTty: true,
-    });
-    stop();
-    expect(writes[0]).toBe(`${OSC_PROGRESS_PREFIX}3;;Waiting${OSC_PROGRESS_ST}`);
-    expect(writes[1]).toBe(`${OSC_PROGRESS_PREFIX}0;0;Waiting${OSC_PROGRESS_ST}`);
   });
 
   test("determinate advances but never reaches 100 by itself", () => {
@@ -148,53 +143,23 @@ describe("startOscProgress", () => {
     },
   );
 
-  test("supports BEL terminator", () => {
+  test.each([true, false])("stop clears only once (indeterminate = %s)", (indeterminate) => {
+    vi.useFakeTimers();
     const writes: string[] = [];
     const stop = startOscProgress({
       label: "Fetch",
-      indeterminate: true,
+      indeterminate,
       terminator: "bel",
       write: (chunk) => writes.push(chunk),
       env: { TERM_PROGRAM: "ghostty" },
       isTty: true,
     });
     stop();
-    expect(writes[0]).toBe(`${OSC_PROGRESS_PREFIX}3;;Fetch${OSC_PROGRESS_BEL}`);
-    expect(writes[1]).toBe(`${OSC_PROGRESS_PREFIX}0;0;Fetch${OSC_PROGRESS_BEL}`);
-  });
-
-  test("stop is idempotent", () => {
-    vi.useFakeTimers();
-    const writes: string[] = [];
-    const stop = startOscProgress({
-      label: "Fetch",
-      targetMs: 2_000,
-      write: (chunk) => writes.push(chunk),
-      env: { TERM_PROGRAM: "ghostty" },
-      isTty: true,
-    });
-    vi.advanceTimersByTime(950);
     stop();
-    stop();
-    expect(writes.at(-1)).toBe(`${OSC_PROGRESS_PREFIX}0;0;Fetch${OSC_PROGRESS_ST}`);
-  });
-
-  test("indeterminate stop is idempotent", () => {
-    const writes: string[] = [];
-    const stop = startOscProgress({
-      label: "Waiting",
-      indeterminate: true,
-      write: (chunk) => writes.push(chunk),
-      env: { TERM_PROGRAM: "ghostty" },
-      isTty: true,
-    });
-
-    stop();
-    stop();
-
+    vi.advanceTimersByTime(2_000);
     expect(writes).toEqual([
-      `${OSC_PROGRESS_PREFIX}3;;Waiting${OSC_PROGRESS_ST}`,
-      `${OSC_PROGRESS_PREFIX}0;0;Waiting${OSC_PROGRESS_ST}`,
+      `${OSC_PROGRESS_PREFIX}${indeterminate ? "3;" : "1;0"};Fetch${OSC_PROGRESS_BEL}`,
+      `${OSC_PROGRESS_PREFIX}0;0;Fetch${OSC_PROGRESS_BEL}`,
     ]);
   });
 

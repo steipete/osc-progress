@@ -6,18 +6,6 @@ import {
   sanitizeLabel,
 } from "./sequences.js";
 
-export {
-  OSC_PROGRESS_PREFIX,
-  OSC_PROGRESS_ST,
-  OSC_PROGRESS_BEL,
-  OSC_PROGRESS_C1_ST,
-  type OscProgressSequence,
-  sanitizeLabel,
-  findOscProgressSequences,
-  stripOscProgress,
-  sanitizeOscProgress,
-} from "./sequences.js";
-
 const DEFAULT_TARGET_MS = 10 * 60_000;
 const DEFAULT_THROTTLE_INTERVAL_MS = 150;
 const DEFAULT_CLEAR_DELAY_MS = 150;
@@ -85,10 +73,6 @@ export interface OscProgressControllerOptions extends OscProgressOptions {
   autoClearOnExit?: boolean;
 }
 
-function resolveTerminator(terminator: OscProgressTerminator | undefined): string {
-  return terminator === "bel" ? OSC_PROGRESS_BEL : OSC_PROGRESS_ST;
-}
-
 export type OscProgressController = {
   /** Emit an indeterminate progress indicator. */
   setIndeterminate: (label: string) => void;
@@ -109,25 +93,13 @@ export type OscProgressReporter = OscProgressController & {
   dispose: () => void;
 };
 
-/**
- * Best-effort check whether OSC 9;4 progress output is likely to work.
- *
- * Default heuristics:
- * - requires `isTty === true`
- * - enables for Ghostty (`TERM_PROGRAM=ghostty*`), WezTerm (`TERM_PROGRAM=wezterm*`),
- *   Canario (`TERM_PROGRAM=canario*`), or Windows Terminal (`WT_SESSION`)
- *
- * Override knobs:
- * - `options.force` / `options.disabled`
- * - `options.forceEnvVar` / `options.disableEnvVar` (expects value `"1"`)
- */
+/** Check terminal support, applying explicit overrides only on a TTY. */
 export function supportsOscProgress(
   env: NodeJS.ProcessEnv = process.env,
   isTty: boolean = process.stderr.isTTY,
   options: OscProgressSupportOptions = {},
 ): boolean {
-  if (!isTty) return false;
-  if (options.disabled) return false;
+  if (!isTty || options.disabled) return false;
   if (options.force) return true;
 
   if (options.disableEnvVar && env[options.disableEnvVar] === "1") {
@@ -138,21 +110,19 @@ export function supportsOscProgress(
   }
 
   const termProgram = (env.TERM_PROGRAM ?? "").toLowerCase();
-  if (termProgram.includes("ghostty")) return true;
-  if (termProgram.includes("wezterm")) return true;
-  if (termProgram.includes("canario")) return true;
-  if (env.WT_SESSION) return true;
-  return false;
+  return (
+    termProgram.includes("ghostty") ||
+    termProgram.includes("wezterm") ||
+    termProgram.includes("canario") ||
+    Boolean(env.WT_SESSION)
+  );
 }
 
-/**
- * Emits a terminal progress indicator using OSC 9;4 and returns `stop()`.
- *
- * Notes:
- * - no-op when `supportsOscProgress(...)` is false
- * - determinate mode ramps `0% → 99%` on a timer; `stop()` clears progress
- * - indeterminate mode emits `state=3` and `stop()` clears progress
- */
+function frame(state: number, percent: number | null, label: string, end: string): string {
+  return `${OSC_PROGRESS_PREFIX}${state};${percent ?? ""};${label}${end}`;
+}
+
+/** Start a timer-driven ramp to 99% or an indeterminate indicator. Call the returned function to clear it. */
 export function startOscProgress(options: OscProgressOptions = {}): () => void {
   const {
     label = "Working…",
@@ -167,58 +137,31 @@ export function startOscProgress(options: OscProgressOptions = {}): () => void {
   }
 
   const cleanLabel = sanitizeLabel(label);
-  const end = resolveTerminator(terminator);
-  let stopped = false;
-
-  const send = (st: number, percent: number | null): void => {
-    if (percent == null) {
-      write(`${OSC_PROGRESS_PREFIX}${st};;${cleanLabel}${end}`);
-      return;
-    }
-    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
-    write(`${OSC_PROGRESS_PREFIX}${st};${clamped};${cleanLabel}${end}`);
-  };
-
+  const end = terminator === "bel" ? OSC_PROGRESS_BEL : OSC_PROGRESS_ST;
+  let timer: NodeJS.Timeout | undefined;
   if (indeterminate) {
-    send(3, null);
-    return () => {
-      if (stopped) return;
-      stopped = true;
-      send(0, 0);
-    };
+    write(frame(3, null, cleanLabel, end));
+  } else {
+    const target = Math.max(Number.isNaN(targetMs) ? DEFAULT_TARGET_MS : targetMs, 1_000);
+    const startedAt = performance.now();
+    write(frame(state, 0, cleanLabel, end));
+    timer = setInterval(() => {
+      const elapsed = performance.now() - startedAt;
+      const percent = Math.min(99, Math.round((elapsed / target) * 100));
+      write(frame(state, percent, cleanLabel, end));
+    }, 900).unref();
   }
 
-  const target = Math.max(Number.isNaN(targetMs) ? DEFAULT_TARGET_MS : targetMs, 1_000);
-  const startedAt = performance.now();
-  send(state, 0);
-
-  const timer = setInterval(() => {
-    const elapsed = performance.now() - startedAt;
-    const percent = Math.min(99, (elapsed / target) * 100);
-    send(state, percent);
-  }, 900);
-  timer.unref();
-
+  let stopped = false;
   return () => {
     if (stopped) return;
     stopped = true;
     clearInterval(timer);
-    send(0, 0);
+    write(frame(0, 0, cleanLabel, end));
   };
 }
 
-/**
- * Creates a small stateful controller for OSC 9;4 progress output.
- *
- * Useful when you want to drive progress updates yourself (e.g. bytes downloaded / total bytes,
- * or seconds processed / total duration) and switch between indeterminate and determinate modes.
- *
- * Behavior:
- * - no-op controller when `supportsOscProgress(...)` is false
- * - `setIndeterminate(label)` emits `state=3`
- * - `setPercent(label, percent)` emits `state=1` with a clamped integer percent
- * - `clear()` emits `state=0` using the last label
- */
+/** Report progress directly, coalescing percentage-only updates within a throttle window. */
 export function createOscProgressController(
   options: OscProgressControllerOptions = {},
 ): OscProgressReporter {
@@ -244,18 +187,7 @@ export function createOscProgressController(
     };
   }
 
-  const end = resolveTerminator(terminator);
-
-  const resolveStalledLabel = (baseLabel: string): string => {
-    if (typeof stalledLabel === "function") return stalledLabel(baseLabel);
-    if (typeof stalledLabel === "string") return stalledLabel;
-    return `${baseLabel} (stalled)`;
-  };
-
-  const normalizePercent = (percent: number): number => {
-    if (Number.isNaN(percent)) return 0;
-    return Math.max(0, Math.min(100, Math.round(percent)));
-  };
+  const end = terminator === "bel" ? OSC_PROGRESS_BEL : OSC_PROGRESS_ST;
 
   let lastEmittedLabel = label;
   let lastEmittedPercent: number | null = null;
@@ -265,130 +197,72 @@ export function createOscProgressController(
   let lastSeenLabel = label;
   let lastSeenPercent: number | null = null;
 
-  let stallTimer: NodeJS.Timeout | null = null;
-  let clearTimer: NodeJS.Timeout | null = null;
-  let updateTimer: NodeJS.Timeout | null = null;
-
-  const clearUpdateTimer = () => {
-    if (updateTimer !== null) {
-      clearTimeout(updateTimer);
-      updateTimer = null;
-    }
-  };
-
-  const cancelPendingClear = (): boolean => {
-    if (clearTimer === null) return false;
-    clearTimeout(clearTimer);
-    clearTimer = null;
-    return true;
-  };
-
-  const clearStallTimer = () => {
-    if (stallTimer !== null) {
-      clearTimeout(stallTimer);
-      stallTimer = null;
-    }
-  };
+  let stallTimer: NodeJS.Timeout | undefined;
+  let clearTimer: NodeJS.Timeout | undefined;
+  let updateTimer: NodeJS.Timeout | undefined;
 
   const clearTimers = () => {
-    clearStallTimer();
-    cancelPendingClear();
-    clearUpdateTimer();
-  };
-
-  const scheduleStall = () => {
-    if (!stallAfterMs || stallAfterMs <= 0) return;
-    if (stallTimer !== null) clearTimeout(stallTimer);
-    stallTimer = setTimeout(() => {
-      stallTimer = null;
-      const labelToUse = resolveStalledLabel(lastSeenLabel);
-      const percent = lastSeenPercent;
-      send(4, percent, labelToUse, true);
-    }, stallAfterMs);
-    stallTimer.unref();
-  };
-
-  const scheduleClear = () => {
-    if (clearDelayMs <= 0) {
-      clear();
-      return;
-    }
-    if (clearTimer !== null) clearTimeout(clearTimer);
-    clearTimer = setTimeout(() => {
-      clearTimer = null;
-      clear();
-    }, clearDelayMs);
-    clearTimer.unref();
+    clearTimeout(stallTimer);
+    clearTimeout(clearTimer);
+    clearTimeout(updateTimer);
+    stallTimer = clearTimer = updateTimer = undefined;
   };
 
   const send = (state: number, percent: number | null, nextLabel: string, force = false) => {
+    clearTimeout(updateTimer);
+    updateTimer = undefined;
     const cleanLabel = sanitizeLabel(nextLabel);
-    const normalizedPercent = percent == null ? null : normalizePercent(percent);
     const now = performance.now();
-    const stateChanged = state !== lastEmittedState;
-    const labelChanged = cleanLabel !== lastEmittedLabel;
-    const percentChanged = normalizedPercent !== lastEmittedPercent;
-    const withinInterval = now - lastEmitAt < DEFAULT_THROTTLE_INTERVAL_MS;
-
-    let shouldEmit = force || stateChanged || labelChanged;
-    if (!shouldEmit && percentChanged) {
-      shouldEmit = !withinInterval;
-    }
-    clearUpdateTimer();
-    if (!shouldEmit) {
-      if (percentChanged) {
-        // Keep the latest value without extending the current throttle window.
+    if (!force && state === lastEmittedState && cleanLabel === lastEmittedLabel) {
+      if (percent === lastEmittedPercent) return;
+      const remaining = DEFAULT_THROTTLE_INTERVAL_MS - (now - lastEmitAt);
+      if (remaining > 0) {
+        // Keep the original deadline even when the pending percentage changes.
         updateTimer = setTimeout(
-          () => {
-            updateTimer = null;
-            send(state, normalizedPercent, cleanLabel, true);
-          },
-          Math.ceil(DEFAULT_THROTTLE_INTERVAL_MS - (now - lastEmitAt)),
-        );
-        updateTimer.unref();
+          () => send(state, percent, cleanLabel, true),
+          Math.ceil(remaining),
+        ).unref();
+        return;
       }
-      return;
     }
 
-    if (normalizedPercent == null) {
-      write(`${OSC_PROGRESS_PREFIX}${state};;${cleanLabel}${end}`);
-    } else {
-      write(`${OSC_PROGRESS_PREFIX}${state};${normalizedPercent};${cleanLabel}${end}`);
-    }
+    write(frame(state, percent, cleanLabel, end));
     lastEmittedLabel = cleanLabel;
-    lastEmittedPercent = normalizedPercent;
+    lastEmittedPercent = percent;
     lastEmittedState = state;
     lastEmitAt = now;
   };
 
-  // Remember the last user-provided label so `clear()` clears the most recent task label.
-  const updateSeen = (nextLabel: string, percent: number | null, shouldScheduleStall = true) => {
+  const update = (nextLabel: string, percent: number | null) => {
+    const resumed = clearTimer !== undefined;
+    clearTimeout(clearTimer);
+    clearTimer = undefined;
     lastSeenLabel = nextLabel;
     lastSeenPercent = percent;
-    if (shouldScheduleStall) {
-      scheduleStall();
+    if (stallAfterMs > 0) {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        stallTimer = undefined;
+        const stalled =
+          typeof stalledLabel === "function"
+            ? stalledLabel(lastSeenLabel)
+            : (stalledLabel ?? `${lastSeenLabel} (stalled)`);
+        send(4, lastSeenPercent, stalled, true);
+      }, stallAfterMs).unref();
     }
+    send(percent === null ? 3 : 1, percent, nextLabel, resumed);
   };
 
-  const setIndeterminate = (nextLabel: string) => {
-    const resumed = cancelPendingClear();
-    updateSeen(nextLabel, null);
-    send(3, null, nextLabel, resumed);
-  };
-
+  const setIndeterminate = (nextLabel: string) => update(nextLabel, null);
   const setPercent = (nextLabel: string, percent: number) => {
-    const resumed = cancelPendingClear();
-    const normalized = normalizePercent(percent);
-    updateSeen(nextLabel, normalized);
-    send(1, normalized, nextLabel, resumed);
+    const rounded = Number.isNaN(percent) ? 0 : Math.round(percent);
+    update(nextLabel, Math.max(0, Math.min(100, rounded)));
   };
 
   const setPaused = (nextLabel: string) => {
-    cancelPendingClear();
-    clearStallTimer();
-    const percent = lastSeenPercent;
-    updateSeen(nextLabel, percent, false);
-    send(4, percent, nextLabel, true);
+    clearTimers();
+    lastSeenLabel = nextLabel;
+    send(4, lastSeenPercent, nextLabel, true);
   };
 
   const clear = () => {
@@ -396,22 +270,17 @@ export function createOscProgressController(
     send(0, 0, lastSeenLabel, true);
   };
 
-  const done = (nextLabel?: string) => {
-    const labelToUse = nextLabel ?? lastSeenLabel;
-    clearStallTimer();
-    updateSeen(labelToUse, 100, false);
-    send(1, 100, labelToUse, true);
-    scheduleClear();
+  const finish = (state: 1 | 2, nextLabel?: string) => {
+    clearTimers();
+    lastSeenLabel = nextLabel ?? lastSeenLabel;
+    if (state === 1) lastSeenPercent = 100;
+    send(state, lastSeenPercent, lastSeenLabel, true);
+    if (clearDelayMs <= 0) clear();
+    else clearTimer = setTimeout(clear, clearDelayMs).unref();
   };
 
-  const fail = (nextLabel?: string) => {
-    const labelToUse = nextLabel ?? lastSeenLabel;
-    const percent = lastSeenPercent;
-    clearStallTimer();
-    updateSeen(labelToUse, percent, false);
-    send(2, percent, labelToUse, true);
-    scheduleClear();
-  };
+  const done = (nextLabel?: string) => finish(1, nextLabel);
+  const fail = (nextLabel?: string) => finish(2, nextLabel);
 
   if (autoClearOnExit) {
     process.once("exit", clear);

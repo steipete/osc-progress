@@ -29,16 +29,11 @@ export interface OscProgressSequence {
  * Removes escape chars and common OSC terminators; trims whitespace.
  */
 export function sanitizeLabel(label: string): string {
-  const withoutSt = label.replaceAll(OSC_PROGRESS_ST, "");
-  // Strip C0/C1 controls and DEL. This removes every OSC introducer/terminator
-  // while preserving printable payload characters such as closing brackets.
-  const withoutControls = [...withoutSt]
-    .filter((ch) => {
-      const code = ch.charCodeAt(0);
-      return code > 0x1f && code !== 0x7f && !(code >= 0x80 && code <= 0x9f);
-    })
-    .join("");
-  return withoutControls.trim();
+  // Remove ST as a pair before stripping C0, DEL and C1, or its backslash survives.
+  return label
+    .replaceAll(OSC_PROGRESS_ST, "")
+    .replace(/\p{Cc}/gu, "")
+    .trim();
 }
 
 function findTerminator(

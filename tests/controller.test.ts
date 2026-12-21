@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   createOscProgressController,
+  type OscProgressControllerOptions,
   OSC_PROGRESS_BEL,
   OSC_PROGRESS_PREFIX,
   OSC_PROGRESS_ST,
@@ -11,14 +12,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+function capture(options: OscProgressControllerOptions = {}) {
+  const writes: string[] = [];
+  const osc = createOscProgressController({
+    env: { TERM_PROGRAM: "wezterm" },
+    isTty: true,
+    ...options,
+    write: (frame) => writes.push(frame),
+  });
+  return { osc, writes };
+}
+
 describe("createOscProgressController", () => {
   test("noop when not supported", () => {
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      write: (chunk) => writes.push(chunk),
-      env: { TERM_PROGRAM: "ghostty" },
-      isTty: false,
-    });
+    const { osc, writes } = capture({ isTty: false });
 
     osc.setIndeterminate("Waiting");
     osc.setPercent("Transcribing", 50);
@@ -31,32 +38,23 @@ describe("createOscProgressController", () => {
     expect(writes).toEqual([]);
   });
 
-  test("emits indeterminate, percent, and clear frames", () => {
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      label: "Init",
-      write: (data) => writes.push(data),
-    });
-
+  test.each([
+    ["st", OSC_PROGRESS_ST],
+    ["bel", OSC_PROGRESS_BEL],
+  ] as const)("emits indeterminate, percent and clear frames with %s", (terminator, end) => {
+    const { osc, writes } = capture({ terminator });
     osc.setIndeterminate("Waiting");
     osc.setPercent("Transcribing", 50);
     osc.clear();
-
-    expect(writes[0]).toBe(`${OSC_PROGRESS_PREFIX}3;;Waiting${OSC_PROGRESS_ST}`);
-    expect(writes[1]).toBe(`${OSC_PROGRESS_PREFIX}1;50;Transcribing${OSC_PROGRESS_ST}`);
-    expect(writes[2]).toBe(`${OSC_PROGRESS_PREFIX}0;0;Transcribing${OSC_PROGRESS_ST}`);
+    expect(writes).toEqual([
+      `${OSC_PROGRESS_PREFIX}3;;Waiting${end}`,
+      `${OSC_PROGRESS_PREFIX}1;50;Transcribing${end}`,
+      `${OSC_PROGRESS_PREFIX}0;0;Transcribing${end}`,
+    ]);
   });
 
   test("clear uses the initial label if nothing was set yet", () => {
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      label: "Init",
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture({ label: "Init" });
 
     osc.clear();
 
@@ -65,12 +63,7 @@ describe("createOscProgressController", () => {
 
   test("rounds and clamps percent to [0..100]", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture();
 
     osc.setPercent("Downloading", 12.4);
     vi.advanceTimersByTime(200);
@@ -96,34 +89,11 @@ describe("createOscProgressController", () => {
   });
 
   test("sanitizes labels before emitting", () => {
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture();
 
     osc.setIndeterminate(`Load\u001b[31m file${OSC_PROGRESS_ST}${OSC_PROGRESS_BEL}]`);
 
     expect(writes[0]).toBe(`${OSC_PROGRESS_PREFIX}3;;Load[31m file]${OSC_PROGRESS_ST}`);
-  });
-
-  test("supports BEL terminator", () => {
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      terminator: "bel",
-      write: (data) => writes.push(data),
-    });
-
-    osc.setIndeterminate("Waiting");
-    osc.setPercent("Transcribing", 50);
-    osc.clear();
-
-    expect(writes[0]).toBe(`${OSC_PROGRESS_PREFIX}3;;Waiting${OSC_PROGRESS_BEL}`);
-    expect(writes[1]).toBe(`${OSC_PROGRESS_PREFIX}1;50;Transcribing${OSC_PROGRESS_BEL}`);
-    expect(writes[2]).toBe(`${OSC_PROGRESS_PREFIX}0;0;Transcribing${OSC_PROGRESS_BEL}`);
   });
 
   test("uses default write (process.stderr.write) when not provided", () => {
@@ -145,12 +115,7 @@ describe("createOscProgressController", () => {
 
   test("throttles rapid determinate updates", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture();
 
     osc.setPercent("Downloading", 1);
     osc.setPercent("Downloading", 2);
@@ -164,12 +129,7 @@ describe("createOscProgressController", () => {
 
   test("flushes the latest percentage when updates stop inside the throttle window", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      force: true,
-      isTty: true,
-      write: (frame) => writes.push(frame),
-    });
+    const { osc, writes } = capture();
 
     osc.setPercent("Download", 10);
     vi.advanceTimersByTime(50);
@@ -191,12 +151,7 @@ describe("createOscProgressController", () => {
 
   test("cancels a queued percentage when progress returns to the displayed value", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      force: true,
-      isTty: true,
-      write: (frame) => writes.push(frame),
-    });
+    const { osc, writes } = capture();
     osc.setPercent("Download", 10);
     osc.setPercent("Download", 20);
     osc.setPercent("Download", 10);
@@ -209,13 +164,7 @@ describe("createOscProgressController", () => {
     "%s cancels a queued percentage",
     (method) => {
       vi.useFakeTimers();
-      const writes: string[] = [];
-      const osc = createOscProgressController({
-        force: true,
-        isTty: true,
-        clearDelayMs: 300,
-        write: (frame) => writes.push(frame),
-      });
+      const { osc, writes } = capture({ clearDelayMs: 300 });
       osc.setPercent("Download", 10);
       osc.setPercent("Download", 20);
       osc[method]("Download");
@@ -229,12 +178,7 @@ describe("createOscProgressController", () => {
 
   test("a label change cancels a queued percentage for the previous task", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      force: true,
-      isTty: true,
-      write: (frame) => writes.push(frame),
-    });
+    const { osc, writes } = capture();
     osc.setPercent("Download", 10);
     osc.setPercent("Download", 20);
     osc.setPercent("Extract", 0);
@@ -248,13 +192,7 @@ describe("createOscProgressController", () => {
 
   test("a stalled state supersedes a queued percentage", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      force: true,
-      isTty: true,
-      stallAfterMs: 100,
-      write: (frame) => writes.push(frame),
-    });
+    const { osc, writes } = capture({ stallAfterMs: 100 });
     osc.setPercent("Download", 10);
     osc.setPercent("Download", 20);
     vi.advanceTimersByTime(200);
@@ -269,12 +207,7 @@ describe("createOscProgressController", () => {
     "keeps throttling steady after a %i ms wall-clock adjustment",
     (offset) => {
       vi.useFakeTimers();
-      const writes: string[] = [];
-      const osc = createOscProgressController({
-        force: true,
-        isTty: true,
-        write: (frame) => writes.push(frame),
-      });
+      const { osc, writes } = capture();
       osc.setPercent("Work", 1);
       vi.setSystemTime(Date.now() + offset);
       osc.setPercent("Work", 2);
@@ -293,12 +226,7 @@ describe("createOscProgressController", () => {
 
   test("dedupes identical updates even after time passes", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture();
 
     osc.setPercent("Downloading", 10);
     vi.advanceTimersByTime(200);
@@ -308,13 +236,7 @@ describe("createOscProgressController", () => {
 
   test("emits stalled state after inactivity", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      stallAfterMs: 1_000,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture({ stallAfterMs: 1_000 });
 
     osc.setPercent("Downloading", 5);
     expect(writes[0]).toBe(`${OSC_PROGRESS_PREFIX}1;5;Downloading${OSC_PROGRESS_ST}`);
@@ -326,32 +248,21 @@ describe("createOscProgressController", () => {
     expect(writes[2]).toBe(`${OSC_PROGRESS_PREFIX}1;6;Downloading${OSC_PROGRESS_ST}`);
   });
 
-  test("refreshing progress clears the prior stall timer", () => {
+  test("each update restarts the stall window", () => {
     vi.useFakeTimers();
-    const clearSpy = vi.spyOn(global, "clearTimeout");
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      stallAfterMs: 500,
-      write: () => {},
-    });
-
+    const { osc, writes } = capture({ stallAfterMs: 500 });
     osc.setPercent("Downloading", 1);
+    vi.advanceTimersByTime(400);
     osc.setPercent("Downloading", 2);
-    expect(clearSpy).toHaveBeenCalled();
-
-    clearSpy.mockRestore();
+    vi.advanceTimersByTime(499);
+    expect(writes).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(writes[2]).toBe(`${OSC_PROGRESS_PREFIX}4;2;Downloading (stalled)${OSC_PROGRESS_ST}`);
   });
 
   test("done emits 100 then clears after delay", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      clearDelayMs: 200,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture({ clearDelayMs: 200 });
 
     osc.setPercent("Downloading", 42);
     osc.done();
@@ -363,13 +274,7 @@ describe("createOscProgressController", () => {
 
   test("new progress cancels a pending completion clear", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      clearDelayMs: 200,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture({ clearDelayMs: 200 });
 
     osc.setPercent("Downloading", 42);
     osc.done();
@@ -383,33 +288,35 @@ describe("createOscProgressController", () => {
     ]);
   });
 
-  test("done refresh clears pending clear timer", () => {
+  test("resuming at the completed value starts a new throttle window", () => {
     vi.useFakeTimers();
-    const clearSpy = vi.spyOn(global, "clearTimeout");
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      clearDelayMs: 500,
-      write: () => {},
-    });
+    const { osc, writes } = capture();
+    osc.done("Task");
+    osc.setPercent("Task", 100);
+    osc.setPercent("Task", 20);
+    vi.advanceTimersByTime(150);
+    expect(writes).toEqual([
+      `${OSC_PROGRESS_PREFIX}1;100;Task${OSC_PROGRESS_ST}`,
+      `${OSC_PROGRESS_PREFIX}1;100;Task${OSC_PROGRESS_ST}`,
+      `${OSC_PROGRESS_PREFIX}1;20;Task${OSC_PROGRESS_ST}`,
+    ]);
+  });
 
-    osc.setPercent("Downloading", 1);
-    osc.done();
-    osc.done();
-    expect(clearSpy).toHaveBeenCalled();
-
-    clearSpy.mockRestore();
+  test("a second completion restarts the clear delay", () => {
+    vi.useFakeTimers();
+    const { osc, writes } = capture({ clearDelayMs: 500 });
+    osc.done("First");
+    vi.advanceTimersByTime(400);
+    osc.done("Second");
+    vi.advanceTimersByTime(499);
+    expect(writes).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(writes[2]).toBe(`${OSC_PROGRESS_PREFIX}0;0;Second${OSC_PROGRESS_ST}`);
   });
 
   test("fail emits error then clears after delay", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      clearDelayMs: 200,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture({ clearDelayMs: 200 });
 
     osc.setPercent("Downloading", 42);
     osc.fail();
@@ -420,52 +327,30 @@ describe("createOscProgressController", () => {
   });
 
   test("fail in indeterminate mode omits percent", () => {
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      clearDelayMs: 0,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture({ clearDelayMs: 0 });
 
     osc.setIndeterminate("Waiting");
     osc.fail();
     expect(writes[1]).toBe(`${OSC_PROGRESS_PREFIX}2;;Waiting${OSC_PROGRESS_ST}`);
   });
 
-  test("autoClearOnExit clears progress", () => {
-    const writes: string[] = [];
-    let exitHandler: (() => void) | undefined;
-    const onceSpy = vi.spyOn(process, "once").mockImplementation((event, handler) => {
-      if (event === "exit") {
-        exitHandler = handler as () => void;
-      }
-      return process;
-    });
+  test("autoClearOnExit clears progress and dispose removes the listener", () => {
+    const before = process.listeners("exit");
+    const { osc, writes } = capture({ autoClearOnExit: true });
     try {
-      const osc = createOscProgressController({
-        env: { TERM_PROGRAM: "wezterm" },
-        isTty: true,
-        autoClearOnExit: true,
-        write: (data) => writes.push(data),
-      });
-
+      const added = process.listeners("exit").filter((listener) => !before.includes(listener));
+      expect(added).toHaveLength(1);
       osc.setPercent("Downloading", 1);
-      exitHandler?.();
-
+      added[0](0);
       expect(writes.at(-1)).toBe(`${OSC_PROGRESS_PREFIX}0;0;Downloading${OSC_PROGRESS_ST}`);
     } finally {
-      onceSpy.mockRestore();
+      osc.dispose();
     }
+    expect(process.listeners("exit")).toEqual(before);
   });
 
   test("setPaused emits paused state", () => {
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture();
 
     osc.setPercent("Downloading", 12);
     osc.setPaused("Paused");
@@ -474,12 +359,7 @@ describe("createOscProgressController", () => {
   });
 
   test("setPaused without determinate progress emits indeterminate pause", () => {
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture();
 
     osc.setIndeterminate("Waiting");
     osc.setPaused("Paused");
@@ -489,14 +369,7 @@ describe("createOscProgressController", () => {
 
   test("stalledLabel supports custom string", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      stallAfterMs: 500,
-      stalledLabel: "Hold",
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture({ stallAfterMs: 500, stalledLabel: "Hold" });
 
     osc.setPercent("Downloading", 1);
     vi.advanceTimersByTime(500);
@@ -505,13 +378,9 @@ describe("createOscProgressController", () => {
 
   test("stalledLabel supports formatter", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
+    const { osc, writes } = capture({
       stallAfterMs: 500,
       stalledLabel: (label) => `Hold ${label}`,
-      write: (data) => writes.push(data),
     });
 
     osc.setPercent("Downloading", 1);
@@ -520,12 +389,7 @@ describe("createOscProgressController", () => {
   });
 
   test("label changes bypass throttle", () => {
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture();
 
     osc.setPercent("Downloading", 1);
     osc.setPercent("Transcoding", 1);
@@ -533,13 +397,7 @@ describe("createOscProgressController", () => {
   });
 
   test("done clears immediately when clearDelayMs is 0", () => {
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      clearDelayMs: 0,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture({ clearDelayMs: 0 });
 
     osc.setPercent("Downloading", 10);
     osc.done();
@@ -549,14 +407,7 @@ describe("createOscProgressController", () => {
 
   test("done cancels stall timer", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      stallAfterMs: 500,
-      clearDelayMs: 0,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture({ stallAfterMs: 500, clearDelayMs: 0 });
 
     osc.setPercent("Downloading", 10);
     osc.done();
@@ -566,13 +417,7 @@ describe("createOscProgressController", () => {
 
   test("stall timer skips emit when paused", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      stallAfterMs: 500,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture({ stallAfterMs: 500 });
 
     osc.setPercent("Downloading", 10);
     osc.setPaused("Paused");
@@ -583,13 +428,7 @@ describe("createOscProgressController", () => {
 
   test("clear cancels pending delayed clear", () => {
     vi.useFakeTimers();
-    const writes: string[] = [];
-    const osc = createOscProgressController({
-      env: { TERM_PROGRAM: "wezterm" },
-      isTty: true,
-      clearDelayMs: 500,
-      write: (data) => writes.push(data),
-    });
+    const { osc, writes } = capture({ clearDelayMs: 500 });
 
     osc.setPercent("Downloading", 10);
     osc.done();
@@ -597,32 +436,5 @@ describe("createOscProgressController", () => {
     const writesAfterClear = writes.length;
     vi.advanceTimersByTime(500);
     expect(writes).toHaveLength(writesAfterClear);
-  });
-
-  test("dispose removes exit listener", () => {
-    const writes: string[] = [];
-    let exitHandler: (() => void) | undefined;
-    const onceSpy = vi.spyOn(process, "once").mockImplementation((event, handler) => {
-      if (event === "exit") {
-        exitHandler = handler as () => void;
-      }
-      return process;
-    });
-    const offSpy = vi.spyOn(process, "off");
-
-    try {
-      const osc = createOscProgressController({
-        env: { TERM_PROGRAM: "wezterm" },
-        isTty: true,
-        autoClearOnExit: true,
-        write: (data) => writes.push(data),
-      });
-
-      osc.dispose();
-      expect(offSpy).toHaveBeenCalledWith("exit", exitHandler);
-    } finally {
-      onceSpy.mockRestore();
-      offSpy.mockRestore();
-    }
   });
 });
