@@ -1,4 +1,4 @@
-# osc-progress ⏳ — Tiny progress, right in the tab.
+# osc-progress
 
 [![CI](https://img.shields.io/github/actions/workflow/status/steipete/osc-progress/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/steipete/osc-progress/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/osc-progress?style=flat-square)](https://www.npmjs.com/package/osc-progress)
@@ -65,8 +65,8 @@ const supported = supportsOscProgress(process.env, process.stderr.isTTY === true
 });
 ```
 
-The named environment variables take effect when their value is `"1"`. Direct `force` and
-`disabled` options are also available; a non-TTY stream always remains disabled.
+The named environment variables take effect when set to `"1"`. The `disabled` and `force` options
+take precedence. A non-TTY stream always remains disabled.
 
 ## Clean stored output
 
@@ -76,7 +76,7 @@ Remove progress control sequences before saving captured terminal output:
 import { sanitizeOscProgress } from "osc-progress";
 
 function prepareForStorage(output: string): string {
-  return sanitizeOscProgress(output, process.stdout.isTTY === true);
+  return sanitizeOscProgress(output, false);
 }
 ```
 

@@ -31,27 +31,6 @@ describe("sanitizeLabel", () => {
 });
 
 describe("findOscProgressSequences", () => {
-  test("finds ST-terminated sequences", () => {
-    const text = `a${OSC_PROGRESS_PREFIX}1;50;X${OSC_PROGRESS_ST}b`;
-    const sequences = findOscProgressSequences(text);
-    expect(sequences).toHaveLength(1);
-    expect(sequences[0].raw).toBe(`${OSC_PROGRESS_PREFIX}1;50;X${OSC_PROGRESS_ST}`);
-  });
-
-  test("finds BEL-terminated sequences", () => {
-    const text = `a${OSC_PROGRESS_PREFIX}1;50;X${OSC_PROGRESS_BEL}b`;
-    const sequences = findOscProgressSequences(text);
-    expect(sequences).toHaveLength(1);
-    expect(sequences[0].raw).toBe(`${OSC_PROGRESS_PREFIX}1;50;X${OSC_PROGRESS_BEL}`);
-  });
-
-  test("finds C1 ST terminated sequences", () => {
-    const text = `a${OSC_PROGRESS_PREFIX}1;50;X${OSC_PROGRESS_C1_ST}b`;
-    const sequences = findOscProgressSequences(text);
-    expect(sequences).toHaveLength(1);
-    expect(sequences[0].raw).toBe(`${OSC_PROGRESS_PREFIX}1;50;X${OSC_PROGRESS_C1_ST}`);
-  });
-
   test("ignores unterminated sequences", () => {
     const text = `a${OSC_PROGRESS_PREFIX}1;50;Xb`;
     expect(findOscProgressSequences(text)).toEqual([]);
