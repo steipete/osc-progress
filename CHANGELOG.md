@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- Update Node.js 24 types, Oxfmt, Oxlint, TypeScript, Vite, and pnpm. Vite now requires PostCSS 8.5.35, so the separate development dependency is redundant. (#70, thanks @dependabot)
 - Refresh Oxfmt, Oxlint, Vite, and the pinned setup-node action while preserving Node.js 24+, the two-day cooldown, and the esbuild security override. (#67, #68, thanks @dependabot)
 
 ## 0.3.5 - 2026-12-05
