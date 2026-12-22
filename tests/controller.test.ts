@@ -396,13 +396,19 @@ describe("createOscProgressController", () => {
     expect(writes).toHaveLength(2);
   });
 
-  test("done clears immediately when clearDelayMs is 0", () => {
-    const { osc, writes } = capture({ clearDelayMs: 0 });
+  test.each([
+    ["done", "1;100"],
+    ["fail", "2;42"],
+  ] as const)("%s clears synchronously in a short-lived CLI", (finish, finalState) => {
+    const { osc, writes } = capture({ stallAfterMs: 10_000, clearDelayMs: 0 });
 
-    osc.setPercent("Downloading", 10);
-    osc.done();
-    expect(writes[1]).toBe(`${OSC_PROGRESS_PREFIX}1;100;Downloading${OSC_PROGRESS_ST}`);
-    expect(writes[2]).toBe(`${OSC_PROGRESS_PREFIX}0;0;Downloading${OSC_PROGRESS_ST}`);
+    osc.setIndeterminate("Connecting");
+    osc.setPercent("Downloading", 42);
+    osc[finish]();
+    expect(writes.slice(2)).toEqual([
+      `${OSC_PROGRESS_PREFIX}${finalState};Downloading${OSC_PROGRESS_ST}`,
+      `${OSC_PROGRESS_PREFIX}0;0;Downloading${OSC_PROGRESS_ST}`,
+    ]);
   });
 
   test("done cancels stall timer", () => {

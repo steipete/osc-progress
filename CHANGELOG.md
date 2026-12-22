@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+### Fixed
+
+- Clear progress before the README example exits and explain how short-lived CLIs can avoid leaving a final indicator behind.
+
 ### Changed
 
 - Update Node.js 24 types, Oxfmt, Oxlint, TypeScript, Vite, and pnpm. Vite now requires PostCSS 8.5.35, so the separate development dependency is redundant. (#70, thanks @dependabot)
