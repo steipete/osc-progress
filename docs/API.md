@@ -69,6 +69,11 @@ The controller methods determine the state and percentage, so `targetMs`, `indet
 | `clearDelayMs`    | `150`                  | Delay before `done()` or `fail()` clears; `0` clears immediately.                |
 | `autoClearOnExit` | `false`                | Clears progress during the Node.js `exit` event.                                 |
 
+Progress timers do not keep Node.js running. For a short-lived command, set `clearDelayMs: 0`
+to clear synchronously on completion or `autoClearOnExit: true` to clear on the Node.js `exit`
+event. If your CLI handles Ctrl-C, call `clear()` or the timer helper's `stop()` in that handler.
+A signal can terminate Node.js without an `exit` event.
+
 Ramp progression and controller throttling use monotonic elapsed time, so system-clock changes
 do not reset progress or suppress updates.
 

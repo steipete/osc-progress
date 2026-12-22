@@ -41,7 +41,7 @@ Use a controller when the work already exposes a percentage or moves between sta
 ```ts
 import { createOscProgressController } from "osc-progress";
 
-const progress = createOscProgressController({ stallAfterMs: 10_000 });
+const progress = createOscProgressController({ stallAfterMs: 10_000, clearDelayMs: 0 });
 progress.setIndeterminate("Connecting");
 progress.setPercent("Downloading", 42);
 progress.done();
@@ -49,7 +49,11 @@ progress.done();
 
 Updates are deduplicated and throttled to about one every 150 ms. Percentages are rounded and
 clamped to `0..100`; the latest percentage is emitted when the throttle window ends, even if no
-more updates arrive. `done()` and `fail()` emit their final state before clearing it.
+more updates arrive.
+
+This example sets `clearDelayMs: 0` so `done()` and `fail()` clear progress before returning.
+The default 150 ms delay gives users time to see the final state, but its timer does not keep
+Node.js running. A CLI that exits immediately can miss the clear.
 
 ## Detection and overrides
 
